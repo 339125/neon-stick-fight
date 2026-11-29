@@ -1,16 +1,16 @@
 // input.js - keyboard state for two local players, with edge-triggered presses,
-// double-tap dashes and the shared pause/restart/confirm keys.
+// double-tap dashes, the overdrive key and the shared pause / restart / mute keys.
 
 const CODE_TO_ACTION = {
   KeyA: ['p1', 'left'], KeyD: ['p1', 'right'], KeyW: ['p1', 'up'], KeyS: ['p1', 'down'],
-  KeyF: ['p1', 'jab'], KeyG: ['p1', 'heavy'], KeyH: ['p1', 'kick'],
+  KeyF: ['p1', 'jab'], KeyG: ['p1', 'heavy'], KeyH: ['p1', 'kick'], KeyU: ['p1', 'super'],
   ArrowLeft: ['p2', 'left'], ArrowRight: ['p2', 'right'], ArrowUp: ['p2', 'up'], ArrowDown: ['p2', 'down'],
-  KeyJ: ['p2', 'jab'], KeyK: ['p2', 'heavy'], KeyL: ['p2', 'kick'],
+  KeyJ: ['p2', 'jab'], KeyK: ['p2', 'heavy'], KeyL: ['p2', 'kick'], KeyI: ['p2', 'super'],
 };
 
 const UI_CODES = {
-  Escape: 'pause', KeyP: 'pause', KeyR: 'restart', Enter: 'confirm', NumpadEnter: 'confirm',
-  Space: 'confirm', Backquote: 'debug',
+  Escape: 'pause', KeyP: 'pause', KeyR: 'restart', KeyM: 'mute',
+  Enter: 'confirm', NumpadEnter: 'confirm', Space: 'confirm', Backquote: 'debug',
 };
 
 export class Input {

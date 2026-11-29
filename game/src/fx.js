@@ -1,5 +1,6 @@
 // fx.js - impact sparks, embers, expanding rings, floating damage numbers,
-// afterimages, screen shake and win-screen confetti. Pure data plus one draw pass.
+// afterimages, blade slashes, barrier flashes, screen shake and win confetti.
+// Pure data plus one draw pass.
 
 import { random, range } from './random.js';
 
@@ -13,6 +14,8 @@ export class FX {
     this.texts = [];
     this.ghosts = [];
     this.confetti = [];
+    this.slashes = [];
+    this.walls = [];
     this.shakeAmount = 0;
     this.flash = 0;
     this.flashColor = '255,255,255';
@@ -26,12 +29,14 @@ export class FX {
     this.texts.length = 0;
     this.ghosts.length = 0;
     this.confetti.length = 0;
+    this.slashes.length = 0;
+    this.walls.length = 0;
     this.shakeAmount = 0;
     this.flash = 0;
   }
 
   addParticle(p) {
-    if (this.particles.length > 520) this.particles.shift();
+    if (this.particles.length > 620) this.particles.shift();
     this.particles.push(p);
   }
 
@@ -98,6 +103,42 @@ export class FX {
     if (this.ghosts.length > 40) this.ghosts.shift();
   }
 
+  // A wide blade arc: three tapered strokes fanned around dir.
+  slash(x, y, dir, color, scale = 1) {
+    this.slashes.push({
+      x, y, dir, color, scale,
+      tilt: range(random, -0.22, 0.22),
+      life: 0.24, max: 0.24,
+    });
+    for (let i = 0; i < 10; i += 1) {
+      const a = dir + range(random, -0.7, 0.7);
+      const speed = range(random, 260, 760) * scale;
+      const life = range(random, 0.1, 0.26);
+      this.addParticle({
+        kind: 'spark', x, y, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed,
+        life, max: life, size: range(random, 1, 2.4), color, rgb: '255,255,255',
+        drag: 0.9, gravity: 0,
+      });
+    }
+  }
+
+  // Barrier hit: a tall flash hugging the stage edge.
+  wallHit(side, color) {
+    this.walls.push({ side, color, life: 0.5, max: 0.5 });
+    const x = side === 'left' ? 62 : 898;
+    for (let i = 0; i < 16; i += 1) {
+      const life = range(random, 0.2, 0.5);
+      this.addParticle({
+        kind: 'spark', x, y: range(random, 250, 440),
+        vx: (side === 'left' ? 1 : -1) * range(random, 60, 340),
+        vy: range(random, -170, 90), life, max: life,
+        size: range(random, 1.2, 3), color, rgb: '255,255,255',
+        drag: 0.92, gravity: 160,
+      });
+    }
+    this.shake(8);
+  }
+
   burst(x, y, colors, count = 40) {
     for (let i = 0; i < count; i += 1) {
       const angle = range(random, -Math.PI, 0);
@@ -109,8 +150,27 @@ export class FX {
         rgb: '255,255,255', drag: 0.92, gravity: 520,
       });
     }
-    // no ring: the burst reads as debris, not a bubble
+  }
 
+  // The overdrive charge: a column of light plus orbiting embers.
+  superBurst(x, y, palette) {
+    this.rings.push({ x, y, r: 10, rTo: 190, life: 0.55, max: 0.55, color: palette.core, width: 6 });
+    this.rings.push({ x, y, r: 4, rTo: 120, life: 0.4, max: 0.4, color: '#ffffff', width: 3 });
+    for (let i = 0; i < 46; i += 1) {
+      const a = range(random, 0, TAU);
+      const radius = range(random, 20, 96);
+      const life = range(random, 0.4, 0.9);
+      this.addParticle({
+        kind: 'ember',
+        x: x + Math.cos(a) * radius, y: y + Math.sin(a) * radius * 0.9,
+        vx: Math.cos(a) * 30, vy: -range(random, 60, 260),
+        life, max: life, size: range(random, 1.4, 3.6),
+        color: i % 4 === 0 ? '#ffffff' : palette.core, rgb: palette.rgb,
+        drag: 0.94, gravity: -60,
+      });
+    }
+    this.flashScreen(0.34, palette.rgb);
+    this.shake(6);
   }
 
   confettiBurst(width, height, colors, count = 90) {
@@ -127,7 +187,7 @@ export class FX {
   }
 
   shake(amount) {
-    this.shakeAmount = Math.min(20, this.shakeAmount + amount);
+    this.shakeAmount = Math.min(22, this.shakeAmount + amount);
   }
 
   flashScreen(alpha, color = '255,255,255') {
@@ -170,6 +230,12 @@ export class FX {
     for (const g of this.ghosts) g.life -= dt;
     this.ghosts = this.ghosts.filter((g) => g.life > 0);
 
+    for (const s of this.slashes) s.life -= dt;
+    this.slashes = this.slashes.filter((s) => s.life > 0);
+
+    for (const w of this.walls) w.life -= dt;
+    this.walls = this.walls.filter((w) => w.life > 0);
+
     for (const c of this.confetti) {
       c.life -= dt;
       c.vy += 26 * dt;
@@ -183,32 +249,75 @@ export class FX {
   draw(ctx) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
+
+    // barrier flashes first: they sit behind everything else
+    for (const w of this.walls) {
+      const k = w.life / w.max;
+      const x = w.side === 'left' ? 24 : 906;
+      const grad = ctx.createLinearGradient(x, 0, x + (w.side === 'left' ? 1 : -1) * 74, 0);
+      grad.addColorStop(0, 'rgba(' + w.color + ',' + (0.55 * k).toFixed(3) + ')');
+      grad.addColorStop(1, 'rgba(' + w.color + ',0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(w.side === 'left' ? x : x - 74, 120, 74, 360);
+      ctx.strokeStyle = 'rgba(255,255,255,' + (0.8 * k).toFixed(3) + ')';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x, 130);
+      ctx.lineTo(x, 450);
+      ctx.stroke();
+    }
+
     for (const im of this.impacts) {
       const k = im.life / im.max;
       const radius = im.scale * (48 + (1 - k) * 34);
       const glow = ctx.createRadialGradient(im.x, im.y, 0, im.x, im.y, radius);
-      glow.addColorStop(0, `rgba(255,255,255,${0.95 * k})`);
-      glow.addColorStop(0.3, `rgba(255,244,200,${0.75 * k})`);
-      glow.addColorStop(0.65, `rgba(255,255,255,${0.18 * k})`);
+      glow.addColorStop(0, 'rgba(255,255,255,' + (0.95 * k).toFixed(3) + ')');
+      glow.addColorStop(0.3, 'rgba(255,244,200,' + (0.75 * k).toFixed(3) + ')');
+      glow.addColorStop(0.65, 'rgba(255,255,255,' + (0.18 * k).toFixed(3) + ')');
       glow.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = glow;
       ctx.beginPath();
       ctx.arc(im.x, im.y, radius, 0, TAU);
       ctx.fill();
 
-      ctx.strokeStyle = `rgba(255,255,255,${0.9 * k})`;
+      ctx.strokeStyle = 'rgba(255,255,255,' + (0.9 * k).toFixed(3) + ')';
       ctx.lineWidth = 2.4 * k + 0.6;
       ctx.lineCap = 'round';
       for (let i = 0; i < 10; i += 1) {
         const a = im.dir + (i / 10) * TAU + 0.2;
         const inner = radius * 0.16;
-        const outer = radius * (0.55 + 0.45 * ((i * 37) % 10) / 10);
+        const outer = radius * (0.55 + (0.45 * ((i * 37) % 10)) / 10);
         ctx.beginPath();
         ctx.moveTo(im.x + Math.cos(a) * inner, im.y + Math.sin(a) * inner);
         ctx.lineTo(im.x + Math.cos(a) * outer, im.y + Math.sin(a) * outer);
         ctx.stroke();
       }
     }
+
+    // blade arcs
+    for (const s of this.slashes) {
+      const k = s.life / s.max;
+      const grow = 1 - Math.pow(k, 2);
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.rotate(s.dir + s.tilt);
+      ctx.scale(s.scale, s.scale);
+      ctx.globalAlpha = k;
+      ctx.strokeStyle = s.color;
+      for (let i = 0; i < 3; i += 1) {
+        ctx.lineWidth = (7 - i * 2) * (0.5 + k * 0.5);
+        ctx.beginPath();
+        ctx.arc(0, 0, 34 + grow * 52 + i * 9, -0.85 + i * 0.1, 0.85 - i * 0.1);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 40 + grow * 56, -0.7, 0.7);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     for (const p of this.particles) {
       const a = Math.min(1, p.life / p.max);
       if (p.kind === 'spark') {
@@ -240,6 +349,7 @@ export class FX {
         ctx.restore();
       }
     }
+
     for (const r of this.rings) {
       const k = 1 - r.life / r.max;
       const radius = r.r + (r.rTo - r.r) * (1 - Math.pow(1 - k, 3));
@@ -259,7 +369,7 @@ export class FX {
       ctx.globalAlpha = Math.min(1, k * 2.4);
       ctx.translate(t.x, t.y);
       ctx.scale(pop, pop);
-      ctx.font = `800 ${t.size}px 'DejaVu Sans', Arial, sans-serif`;
+      ctx.font = "800 " + t.size + "px 'DejaVu Sans', Arial, sans-serif";
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineWidth = 5;

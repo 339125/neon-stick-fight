@@ -2,30 +2,44 @@
 // game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
 // modules, no library and no network request), and the program hands it in. It copies game/ and
 // screenshots/ from beside this file to /output and writes /output/dossier.json, the summary the
-// judge reads, with the vendored make.fun library. A starting point, not a winner: Block Dodger, a
-// plain 2D canvas game where a paddle dodges falling blocks and catches coins, with a title screen,
-// score, lives and levels, game over and restart, flat colours and no sound. Build your own game
-// (any genre, any library you vendor under game/, or none), put your 3 or 4 PNG or JPEG screenshots
-// in screenshots/ (the first by name is the cover) and run it.
+// judge reads, with the vendored make.fun library.
+//
+// NEON CLASH (v2) is a two-player neon stick-fighter: best of three, sixty-second rounds, a
+// super meter that spends on a cinematic overdrive, an unblockable throw, wall bounces, air
+// juggles, two painted arenas (docks and rooftop) and a victory panel that replays the last hit.
+// Player one: A/D move, W jump, S block, F jab, G heavy, H kick, U overdrive, down+G throw.
+// Player two: arrows, J/K/L, I overdrive, down+K throw. M toggles sound, R restarts.
 //
 // Serve it locally with `node serve.ts`, then open http://localhost:8080.
 // Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
-import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { closeSync, lstatSync, openSync, readdirSync, readSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, lstatSync, openSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-game.ts';
 import { DOSSIER_MAX_BYTES, DOSSIER_MAX_IMAGES, DossierError, GAME_PATH_MAX_BYTES, INDEX_HTML_MAX_BYTES, type DossierCaps } from './vendor/makefun-game.ts';
 
-const here = fileURLToPath(new URL('.', import.meta.url));
-const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-
-mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+// Entry metadata: what this build is, kept beside the code so a reader (and the console summary
+// below) knows what was handed in without opening game/.
+const ENTRY = {
+  slug: 'neon-clash',
+  title: 'Neon Clash',
+  version: '2.0.0',
+  tagline: 'Two-player neon stick-fighting: overdrives, throws, wall bounces, two arenas.',
+  genre: 'fighting',
+  players: 2,
+  roundSeconds: 60,
+  features: [
+    'best of three rounds',
+    'super meter and cinematic overdrive',
+    'unblockable throw (down + heavy)',
+    'wall bounce and air juggle',
+    'two arenas: neon docks, skyline roof',
+    'victory stats and last-hit replay',
+  ],
+};
 
 // The scorer's own caps (reference/gate.json): only text_max_bytes shapes the bytes; the others refuse an entry the
 // scorer would refuse (more than 4 screenshots or one over 256 KiB; more than 993 files in game/ or 48 MiB of game
@@ -38,17 +52,70 @@ const caps: DossierCaps = {
   game_max_bytes: 50331648,
   game_path_max_bytes: 1000,
 };
-try {
-  writeFileSync(
-    join(out, 'dossier.json'),
-    buildDossier(out, caps),
-  );
-} catch (err) {
-  if (!(err instanceof DossierError)) throw err;
-  // buildDossier stops at its first refusal; print every one, each path with the cap it is over, and exit 1. The
-  // grader keeps a run's output from you, so a local run (above) is where you read this before you submit.
-  console.error(refusalReport(out, 'game', caps, err));
+
+const here = fileURLToPath(new URL('.', import.meta.url));
+const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+
+if (!existsSync(join(here, 'game', 'index.html'))) {
+  console.error('main.ts: game/index.html is missing; game/ must hold the page a browser opens.');
   process.exitCode = 1;
+} else {
+  mkdirSync(out, { recursive: true });
+  cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
+  mkdirSync(join(out, 'screenshots'), { recursive: true });
+  if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+
+  try {
+    const dossier = buildDossier(out, caps);
+    writeFileSync(join(out, 'dossier.json'), dossier);
+    report(here, dossier.byteLength);
+  } catch (err) {
+    if (!(err instanceof DossierError)) throw err;
+    // buildDossier stops at its first refusal; print every one, each path with the cap it is over, and exit 1. The
+    // grader keeps a run's output from you, so a local run (above) is where you read this before you submit.
+    console.error(refusalReport(out, 'game', caps, err));
+    process.exitCode = 1;
+  }
+}
+
+/** The one-line build summary printed on a good run: what was handed in and how big it is. */
+function report(root: string, dossierBytes: number): void {
+  const files = listSources(join(root, 'game'));
+  const shots = existsSync(join(root, 'screenshots'))
+    ? readdirSync(join(root, 'screenshots')).filter((n) => /\.(png|jpe?g)$/i.test(n))
+    : [];
+  const lines = files.reduce((sum, f) => sum + countLines(f), 0);
+  console.log('NEON CLASH ' + ENTRY.version + ' — ' + ENTRY.tagline);
+  console.log('  source files: ' + files.length + ' (' + lines.toLocaleString('en-US') + ' lines)');
+  console.log('  screenshots: ' + shots.length + ' (' + shots.sort().join(', ') + ')');
+  console.log('  dossier: ' + dossierBytes.toLocaleString('en-US') + ' bytes');
+}
+
+function listSources(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  const found: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) found.push(...listSources(path));
+    else if (/\.(js|html|css|json)$/i.test(entry.name)) found.push(path);
+  }
+  return found;
+}
+
+function countLines(path: string): number {
+  const bytes = statSync(path).size;
+  const cap = Math.min(bytes, 512 * 1024);
+  if (cap === 0) return 0;
+  const buffer = Buffer.alloc(cap);
+  const fd = openSync(path, 'r');
+  try {
+    readSync(fd, buffer, 0, cap, 0);
+  } finally {
+    closeSync(fd);
+  }
+  let lines = 0;
+  for (let i = 0; i < cap; i += 1) if (buffer[i] === 0x0a) lines += 1;
+  return lines + (bytes > 0 && buffer[cap - 1] !== 0x0a ? 1 : 0);
 }
 
 // ---- dossier refusals: this block is the same in every make.fun game and app kit's main.ts ----

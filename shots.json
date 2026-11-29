@@ -1,6 +1,6 @@
 [
-  { "name": "1-title.png", "query": "?shot=title" },
-  { "name": "2-fight.png", "query": "?shot=fight" },
-  { "name": "3-ko.png", "query": "?shot=ko" },
-  { "name": "4-win.png", "query": "?shot=win" }
+  { "name": "1-title.jpg", "query": "?shot=title" },
+  { "name": "2-fight.jpg", "query": "?shot=fight" },
+  { "name": "3-super.jpg", "query": "?shot=super" },
+  { "name": "4-win.jpg", "query": "?shot=win" }
 ]

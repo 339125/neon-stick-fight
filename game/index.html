@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Neon Clash — two-player fighting</title>
+<meta name="description" content="Neon Clash: a two-player neon stick-fighting game. Best of three, super meters, throws, wall bounces and two arenas.">
+<title>Neon Clash — two-player neon fighting</title>
 <link rel="icon" href="data:,">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #04060c; }
@@ -17,13 +18,14 @@
     box-shadow: 0 0 80px rgba(40, 180, 220, 0.12);
     outline: none;
   }
-  /* Read aloud, never shown: the round and match announcements. */
+  /* Read aloud, never shown: round, overdrive and match announcements. */
   #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 </style>
 </head>
 <body>
-<canvas id="game" aria-label="Neon Clash: a two-player neon fighting game. Player one uses A and D to move, W to jump, S to block, and F, G, H to attack. Player two uses the arrow keys and J, K, L."></canvas>
+<canvas id="game" aria-label="Neon Clash: a two-player neon fighting game. Player one uses A and D to move, W to jump, S to block, F, G and H to attack, U for the overdrive, and down plus G to throw. Player two uses the arrow keys, J, K and L, I for the overdrive, and down plus K to throw. M toggles sound."></canvas>
 <p id="status" role="status" aria-live="polite"></p>
+<noscript>Neon Clash needs JavaScript: it is a canvas game with no server side.</noscript>
 <script type="module" src="./src/main.js"></script>
 </body>
 </html>

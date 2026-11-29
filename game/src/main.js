@@ -1,5 +1,6 @@
 // main.js - boots the canvas, letterboxes the 960x540 stage, runs a fixed 60 Hz
-// simulation with a render every frame, and routes pause / restart / confirm.
+// simulation with a render every frame, and routes pause / restart / mute /
+// confirm plus the screen-reader announcements for rounds, overdrives and KOs.
 
 import { DESIGN, RENDER_SCALE } from './config.js';
 import { Input } from './input.js';
@@ -19,10 +20,14 @@ const input = new Input();
 input.attach(window);
 
 const world = new Match(input);
-input.onFirstGesture = () => world.sound.unlock();
+input.onFirstGesture = () => {
+  world.sound.unlock();
+  world.sound.setMuted(world.settings.muted);
+};
 
 let paused = false;
 let lastMode = world.mode;
+let lastStage = world.stage;
 const params = new URLSearchParams(location.search);
 const shot = params.get('shot');
 if (shot) {
@@ -42,7 +47,15 @@ function announce(text) {
   if (status) status.textContent = text;
 }
 
+function toggleMute() {
+  world.settings.muted = !world.settings.muted;
+  world.sound.setMuted(world.settings.muted);
+  announce(world.settings.muted ? 'Sound off.' : 'Sound on.');
+}
+
 function handleInterface() {
+  if (input.uiPressed('mute')) toggleMute();
+
   if (input.uiPressed('pause')) {
     if (world.mode === 'title') {
       // nothing to pause on the attract screen
@@ -107,8 +120,16 @@ function frame(now) {
   if (world.mode !== lastMode) {
     lastMode = world.mode;
     if (world.mode === 'fight' && world.round === 1) announce('Round 1. Fight.');
+    if (world.mode === 'super' && world.superHero) announce(world.superHero.palette.alias + ' overdrive.');
     if (world.mode === 'ko') announce(world.koTitle + '. ' + (world.koSub || ''));
-    if (world.mode === 'matchEnd') announce(world.fighters[world.matchWinner].palette.name + ' wins the match.');
+    if (world.mode === 'matchEnd') {
+      const winner = world.fighters[world.matchWinner];
+      announce(winner.palette.name + ' wins the match, ' + world.wins[world.matchWinner] + ' to ' + world.wins[1 - world.matchWinner] + '.');
+    }
+  }
+  if (world.stage !== lastStage) {
+    lastStage = world.stage;
+    if (!shot) announce(world.stageInfo.name + '.');
   }
 
   if (!ready) {

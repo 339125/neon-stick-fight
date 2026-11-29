@@ -1,5 +1,5 @@
-// audio.js - tiny WebAudio synth: no sound files, every hit, whoosh and bell is
-// built from oscillators and short noise bursts at play time.
+// audio.js - tiny WebAudio synth: no sound files, every hit, whoosh, throw and
+// overdrive roar is built from oscillators and short noise bursts at play time.
 
 export class Sound {
   constructor() {
@@ -7,6 +7,7 @@ export class Sound {
     this.master = null;
     this.noiseBuffer = null;
     this.enabled = true;
+    this.muted = false;
   }
 
   unlock() {
@@ -16,9 +17,14 @@ export class Sound {
     try {
       this.ctx = new Ctx();
       this.master = this.ctx.createGain();
-      this.master.gain.value = 0.32;
+      this.master.gain.value = this.muted ? 0 : 0.32;
       this.master.connect(this.ctx.destination);
     } catch { this.enabled = false; }
+  }
+
+  setMuted(muted) {
+    this.muted = muted;
+    if (this.master) this.master.gain.value = muted ? 0 : 0.32;
   }
 
   noise(duration) {
@@ -45,22 +51,24 @@ export class Sound {
     return filter;
   }
 
-  tone(freq, to, duration, type = 'sine', volume = 0.5) {
+  tone(freq, to, duration, type = 'sine', volume = 0.5, delay = 0) {
+    if (!this.ctx) return;
+    const start = this.ctx.currentTime + delay;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = type;
-    const now = this.ctx.currentTime;
-    osc.frequency.setValueAtTime(freq, now);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), now + duration);
-    gain.gain.setValueAtTime(volume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    osc.frequency.setValueAtTime(freq, start);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, to), start + duration);
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.linearRampToValueAtTime(volume, start + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + duration);
     osc.connect(gain).connect(this.master);
-    osc.start(now);
-    osc.stop(now + duration + 0.02);
+    osc.start(start);
+    osc.stop(start + duration + 0.02);
   }
 
   play(name, power = 1) {
-    if (!this.ctx || this.ctx.state === 'suspended') return;
+    if (!this.ctx || this.ctx.state === 'suspended' || this.muted) return;
     try {
       if (name === 'jab') {
         this.noise(0.09).frequency.value = 1500;
@@ -80,6 +88,22 @@ export class Sound {
         this.tone(260, 480, 0.09, 'sine', 0.16);
       } else if (name === 'dash') {
         this.noise(0.16).frequency.value = 3000;
+      } else if (name === 'throw') {
+        this.noise(0.2).frequency.value = 520;
+        this.tone(96, 38, 0.3, 'square', 0.45);
+        this.noise(0.1).frequency.value = 2400;
+      } else if (name === 'wall') {
+        this.noise(0.24).frequency.value = 900;
+        this.tone(140, 48, 0.32, 'sawtooth', 0.4);
+        this.tone(2600, 1800, 0.12, 'sine', 0.12);
+      } else if (name === 'super') {
+        this.noise(0.55).frequency.value = 260;
+        this.tone(60, 220, 0.7, 'sawtooth', 0.5);
+        this.tone(320, 90, 0.5, 'square', 0.2, 0.12);
+        this.tone(880, 2200, 0.6, 'sine', 0.14, 0.2);
+      } else if (name === 'meter') {
+        this.tone(660, 990, 0.12, 'triangle', 0.2);
+        this.tone(990, 1320, 0.16, 'sine', 0.12, 0.08);
       } else if (name === 'ko') {
         this.noise(0.7).frequency.value = 300;
         this.tone(82, 28, 0.9, 'sawtooth', 0.55);
@@ -90,11 +114,9 @@ export class Sound {
       } else if (name === 'select') {
         this.tone(520, 820, 0.1, 'square', 0.18);
       } else if (name === 'win') {
-        [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => {
-          if (this.ctx) this.tone(f, f, 0.22, 'triangle', 0.24);
-        }, i * 95));
+        [523, 659, 784, 1046].forEach((f, i) => this.tone(f, f, 0.22, 'triangle', 0.24, i * 0.095));
       }
-      this.master.gain.value = 0.32 * (0.8 + power * 0.2);
+      this.master.gain.value = (this.muted ? 0 : 0.32) * (0.8 + Math.min(1.4, power) * 0.2);
     } catch { /* never let audio break the fight */ }
   }
 }

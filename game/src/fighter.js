@@ -1,5 +1,6 @@
 // fighter.js - one neon stick-fighter: input, physics, attack frames, blocking,
-// hitstun and the procedural pose/skeleton the renderer draws. No images.
+// hitstun, throws, the super meter and the overdrive, plus the procedural
+// pose/skeleton the renderer draws. No images.
 
 import { PHYSICS, RULES, MOVES, GROUND_Y, ARENA } from './config.js';
 
@@ -61,6 +62,24 @@ export class Fighter {
     this.afterimageClock = 0;
     this.whooshed = false;
     this.koSpin = 0;
+    // v2: meter, overdrive, throws, juggles and wall bounces
+    this.meter = 0;
+    this.meterPulse = 0;
+    this.meterReady = false;
+    this.superTime = 0;
+    this.superHits = 0;
+    this.throwTime = 0;
+    this.throwPhase = 'none';
+    this.throwVictim = null;
+    this.grabbedBy = null;
+    this.juggle = 0;
+    this.juggleTimer = 0;
+    this.wallEvent = null;
+    this.wallBounceReady = true;
+    this.wallBounceHold = 0;
+    this.supersUsed = 0;
+    this.throwsUsed = 0;
+    this.jugglesDealt = 0;
     this.skeleton = computeSkeleton(this.pose, this.facing, this.x, this.y, false);
   }
 
@@ -70,13 +89,29 @@ export class Fighter {
 
   canAct() {
     return this.state !== 'attack' && this.state !== 'hitstun' && this.state !== 'ko'
-      && this.state !== 'win' && this.state !== 'dash' && this.blockstun <= 0;
+      && this.state !== 'win' && this.state !== 'dash' && this.state !== 'super'
+      && this.state !== 'throw' && this.state !== 'grabbed' && this.blockstun <= 0;
+  }
+
+  get superReady() {
+    return this.meter >= RULES.superCost;
+  }
+
+  addMeter(amount) {
+    const wasReady = this.meterReady;
+    this.meter = clamp(this.meter + amount, 0, RULES.meterMax);
+    this.meterReady = this.meter >= RULES.superCost;
+    if (this.meterReady && !wasReady) {
+      this.meterPulse = 1;
+      return true;
+    }
+    return false;
   }
 
   startAttack(key) {
     const move = MOVES[key];
-    if (!move) return false;
-    this.attack = { key, time: 0, phase: 'startup', hit: false };
+    if (!move || key === 'super' || key === 'throw') return false;
+    this.attack = { key, time: 0, phase: 'startup', hit: false, hits: 0, lastHitAt: -1 };
     this.state = 'attack';
     this.stateTime = 0;
     this.whooshed = false;
@@ -84,6 +119,52 @@ export class Fighter {
     if (key === 'heavy') this.vx += this.facing * 55;
     if (key === 'kick') this.vx += this.facing * 90;
     return true;
+  }
+
+  startSuper(world) {
+    if (!this.superReady || !this.onGround) return false;
+    this.meter = 0;
+    this.meterReady = false;
+    this.meterPulse = 0;
+    this.supersUsed += 1;
+    this.state = 'super';
+    this.stateTime = 0;
+    this.superTime = 0;
+    this.superHits = 0;
+    this.vx = 0;
+    this.attack = { key: 'super', time: 0, phase: 'startup', hit: false, hits: 0, lastHitAt: -1 };
+    this.whooshed = false;
+    world.onSuperStart(this);
+    return true;
+  }
+
+  startThrow(victim, world) {
+    this.state = 'throw';
+    this.stateTime = 0;
+    this.throwTime = 0;
+    this.throwPhase = 'hold';
+    this.throwVictim = victim;
+    this.throwsUsed += 1;
+    this.vx = 0;
+    if (victim) {
+      victim.state = 'grabbed';
+      victim.grabbedBy = this;
+      victim.attack = null;
+      victim.hitstun = 0;
+      victim.blockstun = 0;
+      victim.combo = 0;
+      victim.comboTimer = 0;
+      victim.vx = 0;
+      victim.vy = 0;
+      victim.y = GROUND_Y;
+      victim.onGround = true;
+      victim.x = clamp(this.x + this.facing * 34, ARENA.left, ARENA.right);
+      victim.snapPose(victim.grabbedPose());
+      world.onGrab(this, victim);
+    } else {
+      this.throwPhase = 'whiff';
+      world.onThrowWhiff(this);
+    }
   }
 
   attackPhase() {
@@ -103,10 +184,16 @@ export class Fighter {
     this.guardFlash = Math.max(0, this.guardFlash - dt * 5);
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
     this.ghostHealth += (this.health - this.ghostHealth) * Math.min(1, dt * 3.2);
+    this.meterPulse = Math.max(0, this.meterPulse - dt * 1.6);
     if (this.comboTimer > 0) {
       this.comboTimer -= dt;
       if (this.comboTimer <= 0) this.combo = 0;
     }
+    if (this.juggleTimer > 0) {
+      this.juggleTimer -= dt;
+      if (this.juggleTimer <= 0) this.juggle = 0;
+    }
+    this.wallBounceHold = Math.max(0, this.wallBounceHold - dt);
 
     if (this.state === 'ko') {
       this.vx *= Math.pow(0.02, dt);
@@ -121,11 +208,89 @@ export class Fighter {
       return;
     }
 
+    if (this.state === 'grabbed') {
+      // held in the opponent's grip: the attacker places us, we only pose.
+      const holder = this.grabbedBy;
+      if (!holder || holder.state !== 'throw') {
+        this.state = 'idle';
+        this.grabbedBy = null;
+      } else {
+        this.facing = -holder.facing;
+        this.x = clamp(holder.x + holder.facing * 34, ARENA.left, ARENA.right);
+        this.y = GROUND_Y;
+        this.vx = 0;
+        this.vy = 0;
+        this.blendPose(this.grabbedPose(), dt, 24);
+        this.skeleton = computeSkeleton(this.pose, this.facing, this.x, this.y, false);
+        return;
+      }
+    }
+
     if (this.state === 'win') {
       this.vx *= Math.pow(0.02, dt);
       this.x = clamp(this.x + this.vx * dt, ARENA.left, ARENA.right);
       this.blendPose(this.winPose(), dt, 8);
       this.skeleton = computeSkeleton(this.pose, this.facing, this.x, this.y, false);
+      return;
+    }
+
+    if (this.state === 'throw') {
+      this.throwTime += dt;
+      const hold = RULES.throwHold;
+      const toss = hold + RULES.throwToss;
+      if (this.throwPhase === 'whiff') {
+        this.vx *= Math.pow(0.05, dt);
+        this.blendPose(this.throwWhiffPose(), dt, 20);
+        if (this.throwTime >= RULES.throwWhiff) {
+          this.state = 'idle';
+          this.throwPhase = 'none';
+          this.stateTime = 0;
+        }
+      } else if (this.throwPhase === 'hold') {
+        this.vx = 0;
+        this.blendPose(this.throwHoldPose(), dt, 26);
+        if (this.throwTime >= hold) {
+          this.throwPhase = 'toss';
+          world.finishThrow(this, this.throwVictim);
+          this.throwVictim = null;
+        }
+      } else {
+        this.blendPose(this.throwTossPose(), dt, 24);
+        this.vx *= Math.pow(0.05, dt);
+        if (this.throwTime >= toss + 0.14) {
+          this.state = 'idle';
+          this.throwPhase = 'none';
+          this.stateTime = 0;
+        }
+      }
+      this.integrate(dt);
+      this.finishFrame(world);
+      return;
+    }
+
+    if (this.state === 'super') {
+      this.superTime += dt;
+      this.attack.time += dt;
+      const phase = this.attackPhase();
+      this.attack.phase = phase;
+      if (phase === 'startup') {
+        this.vx *= Math.pow(0.02, dt);
+        this.blendPose(this.superChargePose(), dt, 24);
+      } else if (phase === 'active') {
+        this.vx = this.facing * PHYSICS.superDash;
+        this.blendPose(this.superStrikePose(), dt, 34);
+      } else {
+        this.vx *= Math.pow(0.02, dt);
+        this.blendPose(this.superRecoverPose(), dt, 20);
+      }
+      if (phase === 'done') {
+        this.attack = null;
+        this.state = 'idle';
+        this.stateTime = 0;
+        world.onSuperEnd(this);
+      }
+      this.integrate(dt);
+      this.finishFrame(world);
       return;
     }
 
@@ -139,6 +304,7 @@ export class Fighter {
       if (this.hitstun <= 0 && this.onGround) {
         this.state = 'idle';
         this.stateTime = 0;
+        this.wallBounceReady = true;
       }
       this.blendPose(this.hitstunPose(), dt, 14);
       this.finishFrame(world);
@@ -197,7 +363,11 @@ export class Fighter {
       const pressed = (action) => this.input.pressed(this.player, action);
       const held = (action) => this.input.isDown(this.player, action);
 
-      if (this.onGround && this.input.takeDash(this.player) && this.dashCooldown <= 0) {
+      if (pressed('super') && this.onGround && this.superReady) {
+        this.startSuper(world);
+      } else if (this.onGround && held('down') && pressed('heavy')) {
+        world.attemptThrow(this);
+      } else if (this.onGround && this.input.takeDash(this.player) && this.dashCooldown <= 0) {
         this.state = 'dash';
         this.dashTime = PHYSICS.dashTime;
         this.dashCooldown = PHYSICS.dashCooldown;
@@ -261,7 +431,10 @@ export class Fighter {
   }
 
   integrate(dt) {
-    this.vy += PHYSICS.gravity * dt;
+    // a juggled body hangs a little longer, so combos can be extended
+    const floated = !this.onGround && this.hitstun > 0;
+    const g = floated ? PHYSICS.gravity * RULES.juggleGravity : PHYSICS.gravity;
+    this.vy += g * dt;
     this.x += this.vx * dt;
     this.y += this.vy * dt;
     if (this.y >= GROUND_Y) {
@@ -271,6 +444,7 @@ export class Fighter {
       this.onGround = true;
       this.airborne = false;
       this.airAttackUsed = false;
+      this.wallBounceReady = true;
       if (this.hitstun > 0 && this.hitstun < 0.08) {
         this.state = 'idle';
       }
@@ -280,16 +454,36 @@ export class Fighter {
     }
     if (this.onGround) this.vx *= Math.pow(0.02, dt);
     else this.vx *= Math.pow(PHYSICS.airFriction, dt * 60);
+
+    // energy barrier: a fast body slams the wall and rebounds
+    const hitLeft = this.x <= ARENA.left;
+    const hitRight = this.x >= ARENA.right;
+    if ((hitLeft || hitRight) && this.wallBounceReady && this.wallBounceHold <= 0
+      && Math.abs(this.vx) >= PHYSICS.wallBounceMin && (this.hitstun > 0 || this.state === 'hitstun')) {
+      this.x = hitLeft ? ARENA.left + 2 : ARENA.right - 2;
+      this.wallEvent = hitLeft ? 'left' : 'right';
+      this.vx = -this.vx * PHYSICS.wallBounce;
+      this.vy = Math.min(this.vy, -180);
+      this.onGround = false;
+      this.wallBounceReady = false;
+      this.wallBounceHold = 0.25;
+    }
+
     this.x = clamp(this.x, ARENA.left, ARENA.right);
-    this.vx = clamp(this.vx, -900, 900);
+    this.vx = clamp(this.vx, -1000, 1000);
   }
 
   finishFrame(world) {
     this.skeleton = computeSkeleton(this.pose, this.facing, this.x, this.y, !this.onGround, this.state === 'ko');
-    if (this.state === 'dash' || (this.state === 'attack' && this.attack && this.attack.phase === 'active')) {
+    if (this.wallEvent) {
+      world.onWallBounce(this, this.wallEvent);
+      this.wallEvent = null;
+    }
+    if (this.state === 'dash' || this.state === 'super'
+      || (this.state === 'attack' && this.attack && this.attack.phase === 'active')) {
       this.afterimageClock -= 1 / 60;
       if (this.afterimageClock <= 0) {
-        this.afterimageClock = this.state === 'dash' ? 0.035 : 0.06;
+        this.afterimageClock = this.state === 'super' ? 0.028 : this.state === 'dash' ? 0.035 : 0.06;
         world.fx.pushGhost(this.skeleton, this.palette.core, this.palette.rgb);
       }
     }
@@ -400,6 +594,83 @@ export class Fighter {
     });
   }
 
+  // The overdrive: crouched charge, a low lunging strike, then a wide settle.
+  superChargePose() {
+    const shake = Math.sin(this.time * 46) * 0.05;
+    return pose({
+      torso: -1.28 + shake,
+      head: 0.16,
+      armFU: 2.5, armFL: 2.86, armBU: 2.72, armBL: 3.0,
+      legFU: 1.62, legFL: 2.3, legBU: 1.12, legBL: 1.42,
+      lift: 9 + Math.sin(this.time * 30) * 1.4,
+      lean: -9,
+    });
+  }
+
+  superStrikePose() {
+    return pose({
+      torso: -1.24,
+      head: 0.1,
+      armFU: -0.12, armFL: 0.02, armBU: 2.6, armBL: 2.9,
+      legFU: 0.86, legFL: 1.12, legBU: 1.9, legBL: 2.24,
+      lean: 16,
+      lift: 2,
+    });
+  }
+
+  superRecoverPose() {
+    return pose({
+      torso: -1.62,
+      head: 0.2,
+      armFU: 1.9, armFL: 2.3, armBU: 2.1, armBL: 2.4,
+      legFU: 1.16, legFL: 1.62, legBU: 1.86, legBL: 2.1,
+      lean: 5,
+      lift: 3,
+    });
+  }
+
+  throwHoldPose() {
+    return pose({
+      torso: -1.36,
+      head: 0.18,
+      armFU: -0.2, armFL: 0.06, armBU: -0.34, armBL: 0.0,
+      legFU: 1.2, legFL: 1.62, legBU: 1.86, legBL: 2.22,
+      lean: 6,
+      lift: 2,
+    });
+  }
+
+  throwTossPose() {
+    return pose({
+      torso: -1.72,
+      head: 0.4,
+      armFU: -1.05, armFL: -0.72, armBU: -1.2, armBL: -0.9,
+      legFU: 1.34, legFL: 1.9, legBU: 1.7, legBL: 2.0,
+      lean: -13,
+      lift: 4,
+    });
+  }
+
+  throwWhiffPose() {
+    return pose({
+      torso: -1.2,
+      armFU: 0.0, armFL: 0.45, armBU: 0.2, armBL: 0.6,
+      legFU: 1.5, legFL: 1.72, legBU: 1.9, legBL: 2.04,
+      lean: 7,
+    });
+  }
+
+  grabbedPose() {
+    return pose({
+      torso: -1.96,
+      head: 0.5,
+      armFU: 2.2, armFL: 2.5, armBU: 2.4, armBL: 2.7,
+      legFU: 1.44, legFL: 1.86, legBU: 1.72, legBL: 2.0,
+      lean: -8,
+      lift: 3,
+    });
+  }
+
   attackPose(key, phase) {
     const windup = phase === 'startup';
     const strike = phase === 'active';
@@ -420,6 +691,12 @@ export class Fighter {
         torso: -2.02, armFU: 2.15, armFL: 2.42, armBU: 2.55, armBL: 2.72, lean: 8,
       });
       return pose({ legFU: 1.05, legFL: 2.0, torso: -1.58, armFU: 1.2, armBU: 1.6 });
+    }
+    if (key === 'super') {
+      return this.superStrikePose();
+    }
+    if (key === 'throw') {
+      return this.throwHoldPose();
     }
     return pose({
       torso: -1.62,
